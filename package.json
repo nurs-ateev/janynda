@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@capacitor/core": "^9.2.0",
+    "@capacitor/geolocation": "^9.0.1",
+    "@capacitor/local-notifications": "^9.0.1",
     "@capacitor/status-bar": "^9.0.2"
   },
   "devDependencies": {

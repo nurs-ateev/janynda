@@ -3,13 +3,20 @@ import { AppError, readJsonBody, sendJson } from './utils/http.mjs';
 import { getCommunityCapabilities } from './services/entitlements.mjs';
 import { getCommunityMetrics, recordEvent } from './services/metrics.mjs';
 import {
+  getUserFromRequest,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  sanitizeSelfUser,
+  updateMemberLocationAndProfile,
+} from './services/auth.mjs';
+import { listNotifications, markNotificationsRead } from './services/notifications.mjs';
+import {
   createRequest,
   getChatThread,
   listChatsForUser,
   listCommunities,
   listRequests,
-  listUsers,
-  registerOrUpdateMember,
   reportUser,
   respondToRequest,
   sendGratitude,
@@ -17,13 +24,20 @@ import {
   updateRequestLifecycle,
 } from './services/mutualHelp.mjs';
 
-/** Set CORS headers so Capacitor Android/iOS WebViews can talk to the API cleanly. */
 function applyCorsHeaders(req, res) {
   const origin = req.headers.origin || '*';
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+}
+
+function requireAuth(db, req) {
+  const user = getUserFromRequest(db, req);
+  if (!user) {
+    throw new AppError('Требуется вход в аккаунт', 401);
+  }
+  return user;
 }
 
 /** Handle all /api/* HTTP endpoints cleanly and return true if matched. */
@@ -60,46 +74,86 @@ export async function handleApiRequest(req, res, db) {
       return true;
     }
 
-    if (method === 'GET' && pathname === '/api/users') {
-      const communityId = url.searchParams.get('communityId') || undefined;
-      sendJson(res, 200, { users: listUsers(db, communityId) });
-      return true;
-    }
-
-    if (method === 'POST' && pathname === '/api/users/onboard') {
+    // --- Authentication ---
+    if (method === 'POST' && pathname === '/api/auth/register') {
       const body = await readJsonBody(req);
-      const user = registerOrUpdateMember(db, body);
-      sendJson(res, body.userId ? 200 : 201, { user });
+      const result = registerAccount(db, body);
+      sendJson(res, 201, result);
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readJsonBody(req);
+      const result = loginAccount(db, body);
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      const header = req.headers.authorization || '';
+      const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      logoutAccount(db, token);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/auth/me') {
+      const user = requireAuth(db, req);
+      sendJson(res, 200, { user: sanitizeSelfUser(user) });
+      return true;
+    }
+
+    if ((method === 'PUT' || method === 'POST') && pathname === '/api/users/me/location') {
+      const user = requireAuth(db, req);
+      const body = await readJsonBody(req);
+      const updated = updateMemberLocationAndProfile(db, user.id, body);
+      sendJson(res, 200, { user: updated });
+      return true;
+    }
+
+    // --- Notifications ---
+    if (method === 'GET' && pathname === '/api/notifications') {
+      const user = requireAuth(db, req);
+      sendJson(res, 200, listNotifications(db, user.id));
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/notifications/read') {
+      const user = requireAuth(db, req);
+      const body = await readJsonBody(req);
+      markNotificationsRead(db, user.id, body.notificationIds);
+      sendJson(res, 200, listNotifications(db, user.id));
+      return true;
+    }
+
+    // --- Requests & Mutual Help ---
     if (method === 'GET' && pathname === '/api/requests') {
-      const communityId = url.searchParams.get('communityId') || 'comm-solnechny';
+      const user = requireAuth(db, req);
+      const communityId = url.searchParams.get('communityId') || user.community_id;
       const type = url.searchParams.get('type') || undefined;
       const scope = url.searchParams.get('scope') || 'feed';
-      const viewerId = url.searchParams.get('viewerId') || undefined;
-      if (viewerId) {
-        recordEvent(db, { userId: viewerId, communityId, eventType: 'session_active' });
-      }
+      recordEvent(db, { userId: user.id, communityId, eventType: 'session_active' });
       sendJson(res, 200, {
-        requests: listRequests(db, { communityId, type, scope, viewerId }),
+        requests: listRequests(db, { communityId, type, scope, viewer: user }),
       });
       return true;
     }
 
     if (method === 'POST' && pathname === '/api/requests') {
+      const user = requireAuth(db, req);
       const body = await readJsonBody(req);
-      const request = createRequest(db, body);
+      const request = createRequest(db, body, user);
       sendJson(res, 201, { request });
       return true;
     }
 
     const respondMatch = pathname.match(/^\/api\/requests\/([^/]+)\/respond$/);
     if (method === 'POST' && respondMatch) {
+      const user = requireAuth(db, req);
       const body = await readJsonBody(req);
       const result = respondToRequest(db, {
         requestId: respondMatch[1],
-        helperId: body.helperId,
+        helperId: user.id,
         initialMessage: body.initialMessage,
       });
       sendJson(res, result.created ? 201 : 200, result);
@@ -108,10 +162,11 @@ export async function handleApiRequest(req, res, db) {
 
     const lifecycleMatch = pathname.match(/^\/api\/requests\/([^/]+)\/lifecycle$/);
     if (method === 'POST' && lifecycleMatch) {
+      const user = requireAuth(db, req);
       const body = await readJsonBody(req);
       const request = updateRequestLifecycle(db, {
         requestId: lifecycleMatch[1],
-        actorId: body.actorId,
+        actorId: user.id,
         action: body.action,
         helperId: body.helperId,
       });
@@ -121,10 +176,11 @@ export async function handleApiRequest(req, res, db) {
 
     const gratitudeMatch = pathname.match(/^\/api\/requests\/([^/]+)\/gratitude$/);
     if (method === 'POST' && gratitudeMatch) {
+      const user = requireAuth(db, req);
       const body = await readJsonBody(req);
       const gratitude = sendGratitude(db, {
         requestId: gratitudeMatch[1],
-        fromUserId: body.fromUserId,
+        fromUserId: user.id,
         tag: body.tag,
         note: body.note,
       });
@@ -132,28 +188,27 @@ export async function handleApiRequest(req, res, db) {
       return true;
     }
 
+    // --- Private Chats ---
     if (method === 'GET' && pathname === '/api/chats') {
-      const userId = url.searchParams.get('userId');
-      if (!userId) {
-        throw new AppError('Параметр userId обязателен', 400);
-      }
-      sendJson(res, 200, { chats: listChatsForUser(db, userId) });
+      const user = requireAuth(db, req);
+      sendJson(res, 200, { chats: listChatsForUser(db, user.id) });
       return true;
     }
 
     const chatThreadMatch = pathname.match(/^\/api\/chats\/([^/]+)$/);
     if (method === 'GET' && chatThreadMatch) {
-      const viewerId = url.searchParams.get('viewerId') || undefined;
-      sendJson(res, 200, getChatThread(db, chatThreadMatch[1], viewerId));
+      const user = requireAuth(db, req);
+      sendJson(res, 200, getChatThread(db, chatThreadMatch[1], user.id));
       return true;
     }
 
     const chatMsgMatch = pathname.match(/^\/api\/chats\/([^/]+)\/messages$/);
     if (method === 'POST' && chatMsgMatch) {
+      const user = requireAuth(db, req);
       const body = await readJsonBody(req);
       const message = sendMessage(db, {
         responseId: chatMsgMatch[1],
-        senderId: body.senderId,
+        senderId: user.id,
         body: body.body,
       });
       sendJson(res, 201, { message });
@@ -161,8 +216,14 @@ export async function handleApiRequest(req, res, db) {
     }
 
     if (method === 'POST' && pathname === '/api/safety/report') {
+      const user = requireAuth(db, req);
       const body = await readJsonBody(req);
-      const report = reportUser(db, body);
+      const report = reportUser(db, {
+        reporterId: user.id,
+        targetUserId: body.targetUserId,
+        requestId: body.requestId,
+        reason: body.reason,
+      });
       sendJson(res, 201, { report });
       return true;
     }

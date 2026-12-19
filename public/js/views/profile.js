@@ -1,22 +1,25 @@
 import { getApiBase, isNativeApp, setApiBase } from '../api.js';
+import { icons } from '../icons.js';
 import { esc, store } from '../state.js';
 
 export function renderProfile() {
   const u = store.user;
   const m = store.metrics;
+  const radiusLabel = u.radius_m >= 1000 ? `${u.radius_m / 1000} км` : `${u.radius_m} м`;
+  const place = u.location_label || 'Мой район';
 
   return `
     <div class="top-bar">
-      <div style="font-weight:700; font-size:18px;">Профиль и сообщество</div>
+      <div style="font-weight:700; font-size:18px;">Профиль</div>
     </div>
 
     <div class="screen-body">
       <div class="card">
         <div style="display:flex; align-items:center; gap:14px;">
           <span class="avatar avatar--lg" style="background:${esc(u.avatar_color)}">${esc(u.name.slice(0, 1))}</span>
-          <div>
+          <div style="min-width:0;">
             <div style="font-size:19px; font-weight:800;">${esc(u.name)}</div>
-            <div class="subtle-note">${esc(u.distance_label)} · добрососед</div>
+            <div class="subtle-note" style="overflow:hidden; text-overflow:ellipsis;">${esc(u.contact || 'сосед')}</div>
           </div>
         </div>
         ${u.bio_skills ? `<div class="subtle-note" style="color:var(--text-primary);">${esc(u.bio_skills)}</div>` : ''}
@@ -32,21 +35,20 @@ export function renderProfile() {
         </div>
       </div>
 
-      <form class="card" id="profile-location-form">
-        <div style="font-weight:700;">Мой район и радиус</div>
-        <select id="prof-community" class="select">
-          ${store.communities.map((c) => `
-            <option value="${esc(c.id)}" ${c.id === u.community_id ? 'selected' : ''}>${esc(c.name)} (${esc(c.city)})</option>
-          `).join('')}
-        </select>
-        <div class="pills-row" id="prof-radius-pills">
-          ${[300, 500, 1000].map((r) => `
-            <button type="button" class="pill ${u.radius_m === r ? 'pill--active' : ''}" data-prof-radius="${r}">${r >= 1000 ? '1 км' : `${r} м`}</button>
-          `).join('')}
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <div style="font-weight:700;">Моё место на карте</div>
+            <div class="subtle-note">${esc(place)} · радиус ${radiusLabel}</div>
+          </div>
+          <button type="button" class="btn btn--soft btn--sm" id="btn-profile-map">${icons.pin} Настроить</button>
         </div>
-        <input type="hidden" id="prof-radius" value="${u.radius_m}" />
-        <input id="prof-skills" class="input" type="text" placeholder="Чем можете выручить соседей" value="${esc(u.bio_skills)}" maxlength="200" />
-        <button type="submit" class="btn btn--soft">Сохранить настройки</button>
+      </div>
+
+      <form class="card" id="profile-bio-form">
+        <div style="font-weight:700;">Чем могу выручить соседей</div>
+        <input id="prof-skills" class="input" type="text" placeholder="Например: есть стремянка, присмотрю за котом" value="${esc(u.bio_skills)}" maxlength="200" />
+        <button type="submit" class="btn btn--soft">Сохранить</button>
       </form>
 
       ${m ? `
@@ -84,25 +86,16 @@ export function renderProfile() {
         </div>
       ` : ''}
 
-      <div class="card">
-        <div style="font-weight:700;">Тест от лица другого соседа</div>
-        <div class="subtle-note">Удобно, чтобы проверить двустороннее общение, передачу вещи и благодарность на одном устройстве.</div>
-        <div class="pills-row" style="flex-wrap:wrap;">
-          ${store.users.map((other) => `
-            <button class="pill ${other.id === u.id ? 'pill--active' : ''}" data-switch-user="${esc(other.id)}">${esc(other.name)}</button>
-          `).join('')}
-        </div>
-        <button class="btn btn--outline btn--sm" id="btn-new-neighbor" style="align-self:flex-start;">Создать нового соседа (онбординг)</button>
-      </div>
-
       ${isNativeApp() ? `
         <form class="card" id="native-api-form">
           <div style="font-weight:700;">Подключение к серверу (Android / iOS)</div>
-          <div class="subtle-note">Для реального телефона укажите IP вашего компьютера в Wi-Fi или домен сервера (например, http://192.168.1.50:3000).</div>
-          <input id="native-api-url" class="input" type="url" placeholder="http://10.0.2.2:3000" value="${esc(getApiBase())}" />
+          <div class="subtle-note">Для реального телефона укажите http://localhost:3000 (Termux) или IP компьютера в Wi-Fi.</div>
+          <input id="native-api-url" class="input" type="url" placeholder="http://localhost:3000" value="${esc(getApiBase())}" />
           <button type="submit" class="btn btn--outline btn--sm" style="align-self:flex-start;">Сохранить адрес сервера</button>
         </form>
       ` : ''}
+
+      <button type="button" class="btn btn--outline" id="btn-logout" style="color:var(--text-danger);">Выйти из аккаунта</button>
 
       <div class="subtle-note" style="text-align:center; padding:4px 8px;">
         JANYNDA — некоммерческая соседская взаимопомощь. Без оплат, подписок, комиссий и рекламы.
@@ -111,30 +104,15 @@ export function renderProfile() {
   `;
 }
 
-export function bindProfileEvents({ onUpdateProfile, onSwitchUser, onRestartOnboarding, onSaveApiBase }) {
-  const radiusWrap = document.getElementById('prof-radius-pills');
-  radiusWrap.querySelectorAll('[data-prof-radius]').forEach((btn) => {
-    btn.onclick = () => {
-      radiusWrap.querySelectorAll('.pill').forEach((p) => p.classList.remove('pill--active'));
-      btn.classList.add('pill--active');
-      document.getElementById('prof-radius').value = btn.dataset.profRadius;
-    };
-  });
+export function bindProfileEvents({ onUpdateSkills, onOpenLocationModal, onLogout, onSaveApiBase }) {
+  document.getElementById('btn-profile-map').onclick = onOpenLocationModal;
 
-  document.getElementById('profile-location-form').onsubmit = (e) => {
+  document.getElementById('profile-bio-form').onsubmit = (e) => {
     e.preventDefault();
-    onUpdateProfile({
-      communityId: document.getElementById('prof-community').value,
-      radiusM: Number(document.getElementById('prof-radius').value),
-      bioSkills: document.getElementById('prof-skills').value,
-    });
+    onUpdateSkills(document.getElementById('prof-skills').value);
   };
 
-  document.querySelectorAll('[data-switch-user]').forEach((btn) => {
-    btn.onclick = () => onSwitchUser(btn.dataset.switchUser);
-  });
-
-  document.getElementById('btn-new-neighbor').onclick = onRestartOnboarding;
+  document.getElementById('btn-logout').onclick = onLogout;
 
   const nativeApiForm = document.getElementById('native-api-form');
   if (nativeApiForm) {

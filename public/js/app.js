@@ -1,6 +1,12 @@
 import { api } from './api.js';
 import { icons } from './icons.js';
-import { esc, getSavedUserId, saveUserId, store } from './state.js';
+import { mountMapPicker } from './mapPicker.js';
+import {
+  requestCurrentLocation,
+  requestNotificationPermission,
+  showSystemNotification,
+} from './nativeBridge.js';
+import { esc, formatTime, getAuthToken, saveAuthToken, store } from './state.js';
 import { bindOnboardingEvents, renderOnboarding } from './views/onboarding.js';
 import { bindFeedEvents, renderFeed } from './views/feed.js';
 import { bindCreateEvents, renderCreateModal, resetCreateDraft } from './views/create.js';
@@ -9,6 +15,9 @@ import { bindMyStuffEvents, renderMyStuff } from './views/myStuff.js';
 import { bindProfileEvents, renderProfile } from './views/profile.js';
 
 const root = document.getElementById('app');
+let notifPollTimer = null;
+let locDraft = null;
+let locMapHandle = null;
 
 function showToast(msg) {
   store.toastMessage = msg;
@@ -18,38 +27,77 @@ function showToast(msg) {
       store.toastMessage = '';
       render();
     }
-  }, 2600);
+  }, 2800);
+}
+
+async function fetchNotificationsAndAlert() {
+  if (!store.user) return;
+  try {
+    const data = await api.getNotifications();
+    const freshUnread = data.notifications.filter(
+      (n) => !n.is_read && !store.seenNotifIds.has(n.id)
+    );
+    for (const n of data.notifications) {
+      store.seenNotifIds.add(n.id);
+    }
+    const hadChanges =
+      store.unreadNotifCount !== data.unreadCount ||
+      store.notifications.length !== data.notifications.length;
+
+    store.notifications = data.notifications;
+    store.unreadNotifCount = data.unreadCount;
+
+    for (const n of freshUnread.slice(0, 2)) {
+      await showSystemNotification({ id: n.id, title: n.title, body: n.body });
+    }
+    if (hadChanges && !store.showCreateModal && !store.showLocationModal) {
+      render();
+    }
+  } catch {
+    // Silent background polling failure
+  }
+}
+
+function startNotificationPolling() {
+  if (notifPollTimer) clearInterval(notifPollTimer);
+  notifPollTimer = setInterval(fetchNotificationsAndAlert, 12_000);
+}
+
+function stopNotificationPolling() {
+  if (notifPollTimer) {
+    clearInterval(notifPollTimer);
+    notifPollTimer = null;
+  }
 }
 
 async function refreshData() {
-  const [{ communities }, { users }] = await Promise.all([
-    api.getCommunities(),
-    api.getUsers(),
-  ]);
+  const { communities } = await api.getCommunities();
   store.communities = communities;
-  store.users = users;
 
-  if (!store.user) {
-    const savedId = getSavedUserId();
-    const matched = users.find((u) => u.id === savedId);
-    if (matched) {
-      store.user = matched;
-    }
-  } else {
-    store.user = users.find((u) => u.id === store.user.id) || store.user;
+  const token = getAuthToken();
+  if (!token) {
+    store.user = null;
+    return;
   }
 
-  if (!store.user) return;
+  try {
+    const { user } = await api.getMe();
+    store.user = user;
+  } catch {
+    store.user = null;
+    return;
+  }
 
   const commId = store.user.community_id;
   const typeParam = store.feedFilter === 'all' ? '' : store.feedFilter;
 
-  const [feedRes, myReqRes, myHelpRes, chatsRes, metricsRes] = await Promise.all([
-    api.getRequests({ communityId: commId, type: typeParam, scope: 'feed', viewerId: store.user.id }),
-    api.getRequests({ communityId: commId, scope: 'my_requests', viewerId: store.user.id }),
-    api.getRequests({ communityId: commId, scope: 'my_helps', viewerId: store.user.id }),
-    api.getChats(store.user.id),
+  const [feedRes, myReqRes, myHelpRes, chatsRes, metricsRes, notifRes] = await Promise.all([
+    api.getRequests({ communityId: commId, type: typeParam, scope: 'feed' }),
+    api.getRequests({ communityId: commId, scope: 'my_requests' }),
+    api.getRequests({ communityId: commId, scope: 'my_helps' }),
+    api.getChats(),
     api.getMetrics(commId),
+    api.getNotifications(),
   ]);
 
   store.requests = feedRes.requests;
@@ -57,15 +105,117 @@ async function refreshData() {
   store.myHelps = myHelpRes.requests;
   store.chats = chatsRes.chats;
   store.metrics = metricsRes.metrics;
+  store.notifications = notifRes.notifications;
+  store.unreadNotifCount = notifRes.unreadCount;
+  for (const n of notifRes.notifications) {
+    store.seenNotifIds.add(n.id);
+  }
 
   if (store.activeChatId) {
     try {
-      store.activeChatData = await api.getChatThread(store.activeChatId, store.user.id);
+      store.activeChatData = await api.getChatThread(store.activeChatId);
     } catch {
       store.activeChatId = null;
       store.activeChatData = null;
     }
   }
+}
+
+function renderNavShell() {
+  const tabs = [
+    { id: 'feed', label: 'Рядом', icon: icons.homeLeaf },
+    { id: 'chats', label: 'Чаты', icon: icons.chat, badge: store.chats.length },
+    { id: 'mystuff', label: 'Мои дела', icon: icons.checklist },
+    { id: 'profile', label: 'Профиль', icon: icons.user },
+  ];
+
+  return `
+    <nav class="app-nav" aria-label="Основная навигация">
+      <div class="nav-brand">
+        <span class="location-icon-badge">${icons.homeLeaf}</span>
+        <div>
+          <div class="nav-brand-title">JANYNDA</div>
+          <div class="nav-brand-sub">Взаимопомощь рядом</div>
+        </div>
+      </div>
+      <div class="nav-items">
+        ${tabs.map((t) => `
+          <button class="nav-item ${store.tab === t.id ? 'nav-item--active' : ''}" data-nav-tab="${t.id}">
+            ${t.icon}
+            <span>${t.label}</span>
+            ${t.badge > 0 ? `<span class="nav-badge">${t.badge}</span>` : ''}
+          </button>
+        `).join('')}
+      </div>
+      <button class="btn btn--primary nav-rail-cta" id="btn-rail-create">${icons.plus} Попросить помощь</button>
+    </nav>
+  `;
+}
+
+function renderLocationModal() {
+  if (!store.showLocationModal || !locDraft) return '';
+  return `
+    <div class="modal-backdrop" id="location-backdrop">
+      <form class="modal-sheet" id="location-form">
+        <div class="row-between">
+          <h3 style="margin:0; font-size:18px;">Где вы живёте</h3>
+          <button type="button" class="icon-btn" id="btn-close-location">${icons.close}</button>
+        </div>
+        <div class="row-between">
+          <span class="subtle-note">Укажите точку на карте, чтобы видеть просьбы и получать уведомления рядом.</span>
+          <button type="button" class="btn btn--soft btn--sm" id="btn-modal-gps">${icons.pin} GPS</button>
+        </div>
+        <div id="modal-map" class="map-box"></div>
+        <div>
+          <label class="field-label" for="loc-label-input">Название двора или улицы</label>
+          <input id="loc-label-input" class="input" type="text" maxlength="80" value="${esc(locDraft.locationLabel)}" placeholder="Например: ЖК Солнечный" />
+        </div>
+        <div>
+          <span class="field-label">Радиус поиска и уведомлений</span>
+          <div class="pills-row" id="loc-radius-pills">
+            ${[300, 500, 1000, 3000].map((r) => `
+              <button type="button" class="pill ${locDraft.radiusM === r ? 'pill--active' : ''}" data-loc-radius="${r}">
+                ${r >= 1000 ? `${r / 1000} км` : `${r} м`}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <button type="submit" class="btn btn--primary">Сохранить местоположение</button>
+      </form>
+    </div>
+  `;
+}
+
+function renderNotificationsModal() {
+  if (!store.showNotificationsModal) return '';
+  const items = store.notifications;
+  return `
+    <div class="modal-backdrop" id="notif-backdrop">
+      <div class="modal-sheet">
+        <div class="row-between">
+          <h3 style="margin:0; font-size:18px;">Уведомления</h3>
+          <div style="display:flex; align-items:center; gap:6px;">
+            ${store.unreadNotifCount > 0 ? `<button type="button" class="btn btn--soft btn--sm" id="btn-mark-all-read">Прочитать все</button>` : ''}
+            <button type="button" class="icon-btn" id="btn-close-notif">${icons.close}</button>
+          </div>
+        </div>
+        ${items.length === 0 ? `
+          <div class="empty-state">
+            <div style="font-weight:700;">Пока уведомлений нет</div>
+            <div class="subtle-note">Когда сосед рядом попросит о помощи или ответит на вашу просьбу, сообщение придёт сюда.</div>
+          </div>
+        ` : items.map((n) => `
+          <button type="button" class="notif-item ${n.is_read ? '' : 'notif-item--unread'}" data-notif-id="${esc(n.id)}" data-notif-type="${esc(n.type)}" data-notif-entity="${esc(n.entity_id || '')}">
+            <div class="row-between">
+              <span style="font-weight:700; font-size:14px;">${esc(n.title)}</span>
+              <span class="meta-time">${formatTime(n.created_at)}</span>
+            </div>
+            <div class="subtle-note" style="color:var(--text-primary);">${esc(n.body)}</div>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
 }
 
 function renderRespondModal() {
@@ -121,35 +271,124 @@ function renderGratitudeModal() {
   `;
 }
 
-function renderNavShell() {
-  const tabs = [
-    { id: 'feed', label: 'Рядом', icon: icons.homeLeaf },
-    { id: 'chats', label: 'Чаты', icon: icons.chat, badge: store.chats.length },
-    { id: 'mystuff', label: 'Мои дела', icon: icons.checklist },
-    { id: 'profile', label: 'Профиль', icon: icons.user },
-  ];
+function openLocationSheet() {
+  const u = store.user;
+  const comm = store.communities.find((c) => c.id === u.community_id);
+  locDraft = {
+    lat: typeof u.lat === 'number' ? u.lat : (comm?.center_lat || 43.238949),
+    lng: typeof u.lng === 'number' ? u.lng : (comm?.center_lng || 76.889709),
+    radiusM: u.radius_m || 500,
+    locationLabel: u.location_label || comm?.name || 'Мой район',
+  };
+  store.showLocationModal = true;
+  render();
+}
 
-  return `
-    <nav class="app-nav" aria-label="Основная навигация">
-      <div class="nav-brand">
-        <span class="location-icon-badge">${icons.homeLeaf}</span>
-        <div>
-          <div class="nav-brand-title">JANYNDA</div>
-          <div class="nav-brand-sub">Взаимопомощь рядом</div>
-        </div>
-      </div>
-      <div class="nav-items">
-        ${tabs.map((t) => `
-          <button class="nav-item ${store.tab === t.id ? 'nav-item--active' : ''}" data-nav-tab="${t.id}">
-            ${t.icon}
-            <span>${t.label}</span>
-            ${t.badge > 0 ? `<span class="nav-badge">${t.badge}</span>` : ''}
-          </button>
-        `).join('')}
-      </div>
-      <button class="btn btn--primary nav-rail-cta" id="btn-rail-create">${icons.plus} Попросить помощь</button>
-    </nav>
-  `;
+function bindLocationModalEvents() {
+  if (!store.showLocationModal) return;
+  const close = () => {
+    locMapHandle?.destroy();
+    locMapHandle = null;
+    store.showLocationModal = false;
+    render();
+  };
+  document.getElementById('btn-close-location').onclick = close;
+  document.getElementById('location-backdrop').onclick = (e) => {
+    if (e.target.id === 'location-backdrop') close();
+  };
+
+  locMapHandle = mountMapPicker(document.getElementById('modal-map'), {
+    lat: locDraft.lat,
+    lng: locDraft.lng,
+    radiusM: locDraft.radiusM,
+    onChange: ({ lat, lng }) => {
+      locDraft.lat = lat;
+      locDraft.lng = lng;
+    },
+  });
+
+  document.getElementById('btn-modal-gps').onclick = async () => {
+    try {
+      const coords = await requestCurrentLocation();
+      locDraft.lat = coords.lat;
+      locDraft.lng = coords.lng;
+      locMapHandle?.update({ lat: coords.lat, lng: coords.lng, radiusM: locDraft.radiusM });
+      showToast('Координаты по GPS обновлены');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  document.querySelectorAll('[data-loc-radius]').forEach((btn) => {
+    btn.onclick = () => {
+      locDraft.radiusM = Number(btn.dataset.locRadius);
+      document.querySelectorAll('[data-loc-radius]').forEach((p) => p.classList.remove('pill--active'));
+      btn.classList.add('pill--active');
+      locMapHandle?.update({ lat: locDraft.lat, lng: locDraft.lng, radiusM: locDraft.radiusM });
+    };
+  });
+
+  document.getElementById('loc-label-input').oninput = (e) => {
+    locDraft.locationLabel = e.target.value;
+  };
+
+  document.getElementById('location-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.updateLocation({
+        lat: locDraft.lat,
+        lng: locDraft.lng,
+        radiusM: locDraft.radiusM,
+        locationLabel: locDraft.locationLabel,
+      });
+      locMapHandle?.destroy();
+      locMapHandle = null;
+      store.showLocationModal = false;
+      await refreshData();
+      showToast('Местоположение и радиус сохранены');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+}
+
+function bindNotificationsModalEvents() {
+  if (!store.showNotificationsModal) return;
+  const close = () => {
+    store.showNotificationsModal = false;
+    render();
+  };
+  document.getElementById('btn-close-notif').onclick = close;
+  document.getElementById('notif-backdrop').onclick = (e) => {
+    if (e.target.id === 'notif-backdrop') close();
+  };
+
+  const markAllBtn = document.getElementById('btn-mark-all-read');
+  if (markAllBtn) {
+    markAllBtn.onclick = async () => {
+      const res = await api.markNotificationsRead();
+      store.notifications = res.notifications;
+      store.unreadNotifCount = res.unreadCount;
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-notif-id]').forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.notifId;
+      const type = btn.dataset.notifType;
+      const entityId = btn.dataset.notifEntity;
+      await api.markNotificationsRead([id]).catch(() => {});
+      store.showNotificationsModal = false;
+      if ((type === 'new_response' || type === 'new_message' || type === 'request_update') && entityId) {
+        store.activeChatId = entityId;
+      } else {
+        store.tab = 'feed';
+      }
+      await refreshData();
+      render();
+    };
+  });
 }
 
 function bindNavEvents() {
@@ -183,12 +422,15 @@ function bindCreateModalIfOpen() {
     onRerender: render,
     onSubmit: async (payload) => {
       try {
-        await api.createRequest({ ...payload, authorId: store.user.id });
+        const { request } = await api.createRequest(payload);
         store.showCreateModal = false;
         store.activeChatId = null;
         store.tab = 'feed';
         await refreshData();
-        showToast('Просьба опубликована для соседей!');
+        const extra = request.notifiedNeighbors > 0
+          ? ` Уведомлено соседей рядом: ${request.notifiedNeighbors}`
+          : '';
+        showToast(`Просьба опубликована!${extra}`);
       } catch (err) {
         showToast(err.message);
       }
@@ -200,10 +442,12 @@ function render() {
   const toastHtml = store.toastMessage ? `<div class="toast">${esc(store.toastMessage)}</div>` : '';
 
   if (!store.user) {
+    stopNotificationPolling();
     root.className = 'app-shell';
-    root.innerHTML = `${toastHtml}<div class="onboarding-wrap">${renderOnboarding({})}</div>`;
+    root.innerHTML = `${toastHtml}<div class="onboarding-wrap">${renderOnboarding()}</div>`;
     bindOnboardingEvents({
       onRefresh: render,
+      onNotify: showToast,
       onSaveApiBase: async () => {
         try {
           await refreshData();
@@ -213,19 +457,28 @@ function render() {
         }
         render();
       },
-      onSelectDemoUser: async (userId) => {
-        saveUserId(userId);
-        store.user = store.users.find((u) => u.id === userId) || null;
-        await refreshData();
-        render();
-      },
-      onComplete: async (payload) => {
+      onLogin: async (payload) => {
         try {
-          const { user } = await api.onboardUser(payload);
-          saveUserId(user.id);
+          const { token, user } = await api.login(payload);
+          saveAuthToken(token);
           store.user = user;
           await refreshData();
-          showToast(`Добро пожаловать, ${user.name}!`);
+          requestNotificationPermission();
+          startNotificationPolling();
+          showToast(`С возвращением, ${user.name}!`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+      onRegister: async (payload) => {
+        try {
+          const { token, user } = await api.register(payload);
+          saveAuthToken(token);
+          store.user = user;
+          await refreshData();
+          requestNotificationPermission();
+          startNotificationPolling();
+          showToast(`Добро пожаловать в JANYNDA, ${user.name}!`);
         } catch (err) {
           showToast(err.message);
         }
@@ -254,7 +507,7 @@ function render() {
       },
       onSendMessage: async (text) => {
         try {
-          await api.sendMessage(store.activeChatId, { senderId: store.user.id, body: text });
+          await api.sendMessage(store.activeChatId, { body: text });
           await refreshData();
           render();
         } catch (err) {
@@ -264,11 +517,7 @@ function render() {
       onLifecycle: async (action, helperId) => {
         try {
           const reqId = store.activeChatData.thread.request_id;
-          const { request } = await api.updateLifecycle(reqId, {
-            actorId: store.user.id,
-            action,
-            helperId,
-          });
+          const { request } = await api.updateLifecycle(reqId, { action, helperId });
           await refreshData();
           if (request.status === 'completed' || request.status === 'returned') {
             if (request.author_id === store.user.id) {
@@ -295,7 +544,6 @@ function render() {
         if (!reason || !reason.trim()) return;
         try {
           await api.reportUser({
-            reporterId: store.user.id,
             targetUserId: targetId,
             requestId: t.request_id,
             reason,
@@ -325,12 +573,16 @@ function render() {
     ${renderNavShell()}
     <main class="main-stage">${bodyHtml}</main>
     ${store.showCreateModal ? renderCreateModal() : ''}
+    ${renderLocationModal()}
+    ${renderNotificationsModal()}
     ${renderRespondModal()}
     ${renderGratitudeModal()}
   `;
 
   bindNavEvents();
   bindCreateModalIfOpen();
+  bindLocationModalEvents();
+  bindNotificationsModalEvents();
 
   if (store.tab === 'feed') {
     bindFeedEvents({
@@ -356,6 +608,12 @@ function render() {
       onNavigateTab: async (tab) => {
         store.tab = tab;
         await refreshData();
+        render();
+      },
+      onOpenLocation: openLocationSheet,
+      onOpenNotifications: async () => {
+        await fetchNotificationsAndAlert();
+        store.showNotificationsModal = true;
         render();
       },
       onRefresh: render,
@@ -386,7 +644,7 @@ function render() {
       },
       onCancelRequest: async (reqId) => {
         try {
-          await api.updateLifecycle(reqId, { actorId: store.user.id, action: 'cancel' });
+          await api.updateLifecycle(reqId, { action: 'cancel' });
           await refreshData();
           showToast('Просьба отменена');
         } catch (err) {
@@ -400,31 +658,23 @@ function render() {
     });
   } else if (store.tab === 'profile') {
     bindProfileEvents({
-      onUpdateProfile: async (payload) => {
+      onUpdateSkills: async (bioSkills) => {
         try {
-          const { user } = await api.onboardUser({
-            userId: store.user.id,
-            name: store.user.name,
-            ...payload,
-          });
-          store.user = user;
+          await api.updateLocation({ bioSkills });
           await refreshData();
-          showToast('Настройки района сохранены');
+          showToast('Профиль обновлён');
         } catch (err) {
           showToast(err.message);
         }
       },
-      onSwitchUser: async (userId) => {
-        saveUserId(userId);
-        store.user = store.users.find((u) => u.id === userId) || null;
-        store.activeChatId = null;
-        await refreshData();
-        showToast(`Вы переключились на: ${store.user?.name || ''}`);
-      },
-      onRestartOnboarding: () => {
-        saveUserId('');
+      onOpenLocationModal: openLocationSheet,
+      onLogout: async () => {
+        await api.logout().catch(() => {});
+        saveAuthToken('');
+        stopNotificationPolling();
         store.user = null;
-        store.onboardingStep = 1;
+        store.activeChatId = null;
+        store.tab = 'feed';
         render();
       },
       onSaveApiBase: async () => {
@@ -455,7 +705,6 @@ function render() {
       try {
         const msg = document.getElementById('respond-message').value;
         const { response } = await api.respondToRequest(store.respondTargetRequest.id, {
-          helperId: store.user.id,
           initialMessage: msg,
         });
         store.respondTargetRequest = null;
@@ -494,7 +743,6 @@ function bindGratitudeModalEvents() {
     e.preventDefault();
     try {
       await api.sendGratitude(store.gratitudeTargetRequest.id, {
-        fromUserId: store.user.id,
         tag: document.getElementById('grat-selected-tag').value,
         note: document.getElementById('grat-note').value,
       });
@@ -507,4 +755,12 @@ function bindGratitudeModalEvents() {
   };
 }
 
-refreshData().catch((err) => showToast(err.message)).then(render);
+refreshData()
+  .then(() => {
+    if (store.user) {
+      requestNotificationPermission();
+      startNotificationPolling();
+    }
+  })
+  .catch((err) => showToast(err.message))
+  .finally(render);

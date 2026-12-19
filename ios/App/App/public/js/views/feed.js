@@ -4,7 +4,8 @@ import { esc, statusLabel, store } from '../state.js';
 export function renderFeed() {
   const user = store.user;
   const community = store.communities.find((c) => c.id === user.community_id);
-  const commName = community ? community.name : 'Мой район';
+  const placeName = user.location_label || (community ? community.name : 'Мой район');
+  const radiusLabel = user.radius_m >= 1000 ? `${user.radius_m / 1000} км` : `${user.radius_m} м`;
 
   const query = store.feedSearch.trim().toLowerCase();
   const visibleRequests = store.requests.filter((r) => {
@@ -17,13 +18,16 @@ export function renderFeed() {
 
   return `
     <div class="top-bar">
-      <button class="location-pill" id="btn-switch-community" title="Сменить район в профиле">
-        <span class="location-icon-badge">${icons.homeLeaf}</span>
-        <span>${esc(commName)} • до ${user.radius_m} м</span>
+      <button class="location-pill" id="btn-open-location" title="Показать на карте, где вы живёте">
+        <span class="location-icon-badge">${icons.pin}</span>
+        <span>${esc(placeName)} • ${radiusLabel}</span>
       </button>
-      <div style="display:flex; gap:4px;">
+      <div style="display:flex; gap:4px; flex-shrink:0;">
         <button class="icon-btn" id="btn-toggle-search" aria-label="Поиск">${icons.search}</button>
-        <button class="icon-btn" id="btn-open-pulse" aria-label="Пульс сообщества" title="Пульс сообщества">${icons.pulse}</button>
+        <button class="icon-btn" id="btn-open-notifications" aria-label="Уведомления">
+          ${icons.bell}
+          ${store.unreadNotifCount > 0 ? `<span class="icon-badge">${store.unreadNotifCount}</span>` : ''}
+        </button>
       </div>
     </div>
 
@@ -40,9 +44,12 @@ export function renderFeed() {
 
       ${visibleRequests.length === 0 ? `
         <div class="empty-state">
-          <div style="font-weight:700; font-size:17px;">В этом радиусе пока тихо</div>
-          <div class="subtle-note">Будьте первым в вашем дворе — попросить небольшую помощь или вещь у соседа совсем не страшно.</div>
-          <button class="btn btn--primary" style="width:auto; padding:10px 18px;" id="btn-empty-create">+ Попросить помощь</button>
+          <div style="font-weight:700; font-size:17px;">В радиусе ${radiusLabel} пока тихо</div>
+          <div class="subtle-note">Будьте первым в вашем дворе или увеличьте радиус на карте сверху.</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+            <button class="btn btn--primary" style="width:auto; padding:10px 18px;" id="btn-empty-create">+ Попросить помощь</button>
+            <button class="btn btn--outline" style="width:auto; padding:10px 16px;" id="btn-empty-map">Карта и радиус</button>
+          </div>
         </div>
       ` : `<div class="cards-grid">${visibleRequests.map((r) => renderRequestCard(r, user.id)).join('')}</div>`}
     </div>
@@ -107,7 +114,16 @@ function renderRequestCard(r, viewerId) {
   `;
 }
 
-export function bindFeedEvents({ onFilterChange, onOpenCreate, onOpenRespond, onOpenChat, onNavigateTab, onRefresh }) {
+export function bindFeedEvents({
+  onFilterChange,
+  onOpenCreate,
+  onOpenRespond,
+  onOpenChat,
+  onNavigateTab,
+  onOpenLocation,
+  onOpenNotifications,
+  onRefresh,
+}) {
   document.querySelectorAll('[data-filter]').forEach((btn) => {
     btn.onclick = () => onFilterChange(btn.dataset.filter);
   });
@@ -118,11 +134,14 @@ export function bindFeedEvents({ onFilterChange, onOpenCreate, onOpenRespond, on
   const emptyCreate = document.getElementById('btn-empty-create');
   if (emptyCreate) emptyCreate.onclick = onOpenCreate;
 
-  const switchComm = document.getElementById('btn-switch-community');
-  if (switchComm) switchComm.onclick = () => onNavigateTab('profile');
+  const emptyMap = document.getElementById('btn-empty-map');
+  if (emptyMap) emptyMap.onclick = onOpenLocation;
 
-  const pulseBtn = document.getElementById('btn-open-pulse');
-  if (pulseBtn) pulseBtn.onclick = () => onNavigateTab('profile');
+  const locBtn = document.getElementById('btn-open-location');
+  if (locBtn) locBtn.onclick = onOpenLocation;
+
+  const notifBtn = document.getElementById('btn-open-notifications');
+  if (notifBtn) notifBtn.onclick = onOpenNotifications;
 
   const searchBtn = document.getElementById('btn-toggle-search');
   if (searchBtn) {

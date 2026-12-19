@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'janynda_active_user_id';
+const TOKEN_KEY = 'janynda_auth_token';
 
 export function esc(str) {
   return String(str ?? '')
@@ -28,22 +28,22 @@ export function statusLabel(status, type) {
   return map[status] || status;
 }
 
-export function getSavedUserId() {
-  return localStorage.getItem(STORAGE_KEY) || '';
+export function getAuthToken() {
+  return localStorage.getItem(TOKEN_KEY) || '';
 }
 
-export function saveUserId(userId) {
-  if (userId) {
-    localStorage.setItem(STORAGE_KEY, userId);
+export function saveAuthToken(token) {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
   } else {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(TOKEN_KEY);
   }
 }
 
 export const store = {
   user: null,
   communities: [],
-  users: [],
+  authMode: 'login', // 'login' | 'register'
   tab: 'feed', // 'feed' | 'chats' | 'mystuff' | 'profile'
   myStuffTab: 'my_requests',
   feedFilter: 'all', // 'all' | 'item' | 'assistance'
@@ -53,12 +53,16 @@ export const store = {
   myRequests: [],
   myHelps: [],
   chats: [],
+  notifications: [],
+  unreadNotifCount: 0,
+  seenNotifIds: new Set(),
   activeChatId: null,
   activeChatData: null,
   metrics: null,
   showCreateModal: false,
+  showLocationModal: false,
+  showNotificationsModal: false,
   respondTargetRequest: null,
   gratitudeTargetRequest: null,
-  onboardingStep: 1,
   toastMessage: '',
 };

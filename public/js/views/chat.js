@@ -6,8 +6,7 @@ export function renderChatsList() {
 
   return `
     <div class="top-bar">
-      <div style="font-weight:700; font-size:18px;">Чаты с соседями</div>
-      <div class="subtle-note">${chats.length} ${chats.length === 1 ? 'диалог' : 'диалогов'}</div>
+      <div style="font-weight:700; font-size:18px;">Чаты</div>
     </div>
 
     <div class="screen-body">

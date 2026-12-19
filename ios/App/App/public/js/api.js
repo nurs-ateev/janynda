@@ -1,3 +1,5 @@
+import { getAuthToken, saveAuthToken } from './state.js';
+
 const API_BASE_KEY = 'janynda_api_base';
 let resolvedAutoBase = null;
 
@@ -52,12 +54,16 @@ async function fetchWithAutoFallback(path, options) {
 
 async function requestJson(path, options = {}) {
   const base = getApiBase();
+  const token = getAuthToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+
   let res;
   try {
-    res = await fetchWithAutoFallback(path, {
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      ...options,
-    });
+    res = await fetchWithAutoFallback(path, { ...options, headers });
   } catch {
     throw new Error(
       base
@@ -66,6 +72,9 @@ async function requestJson(path, options = {}) {
     );
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && token && !path.startsWith('/api/auth/login')) {
+    saveAuthToken('');
+  }
   if (!res.ok) {
     throw new Error(data.error || 'Ошибка запроса');
   }
@@ -74,14 +83,24 @@ async function requestJson(path, options = {}) {
 
 export const api = {
   getCommunities: () => requestJson('/api/communities'),
-  getUsers: (communityId) =>
-    requestJson(`/api/users${communityId ? `?communityId=${encodeURIComponent(communityId)}` : ''}`),
-  onboardUser: (payload) =>
-    requestJson('/api/users/onboard', { method: 'POST', body: JSON.stringify(payload) }),
-  getRequests: ({ communityId, type, scope = 'feed', viewerId }) => {
-    const params = new URLSearchParams({ communityId, scope });
+  register: (payload) =>
+    requestJson('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  login: (payload) =>
+    requestJson('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  logout: () => requestJson('/api/auth/logout', { method: 'POST' }),
+  getMe: () => requestJson('/api/auth/me'),
+  updateLocation: (payload) =>
+    requestJson('/api/users/me/location', { method: 'PUT', body: JSON.stringify(payload) }),
+  getNotifications: () => requestJson('/api/notifications'),
+  markNotificationsRead: (notificationIds) =>
+    requestJson('/api/notifications/read', {
+      method: 'POST',
+      body: JSON.stringify({ notificationIds }),
+    }),
+  getRequests: ({ communityId, type, scope = 'feed' }) => {
+    const params = new URLSearchParams({ scope });
+    if (communityId) params.set('communityId', communityId);
     if (type) params.set('type', type);
-    if (viewerId) params.set('viewerId', viewerId);
     return requestJson(`/api/requests?${params.toString()}`);
   },
   createRequest: (payload) =>
@@ -92,9 +111,8 @@ export const api = {
     requestJson(`/api/requests/${requestId}/lifecycle`, { method: 'POST', body: JSON.stringify(payload) }),
   sendGratitude: (requestId, payload) =>
     requestJson(`/api/requests/${requestId}/gratitude`, { method: 'POST', body: JSON.stringify(payload) }),
-  getChats: (userId) => requestJson(`/api/chats?userId=${encodeURIComponent(userId)}`),
-  getChatThread: (responseId, viewerId) =>
-    requestJson(`/api/chats/${responseId}?viewerId=${encodeURIComponent(viewerId)}`),
+  getChats: () => requestJson('/api/chats'),
+  getChatThread: (responseId) => requestJson(`/api/chats/${responseId}`),
   sendMessage: (responseId, payload) =>
     requestJson(`/api/chats/${responseId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
   reportUser: (payload) =>
