@@ -204,6 +204,15 @@ function render() {
     root.innerHTML = `${toastHtml}<div class="onboarding-wrap">${renderOnboarding({})}</div>`;
     bindOnboardingEvents({
       onRefresh: render,
+      onSaveApiBase: async () => {
+        try {
+          await refreshData();
+          showToast('Подключено к серверу!');
+        } catch (err) {
+          showToast(err.message);
+        }
+        render();
+      },
       onSelectDemoUser: async (userId) => {
         saveUserId(userId);
         store.user = store.users.find((u) => u.id === userId) || null;

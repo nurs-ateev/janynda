@@ -1,3 +1,4 @@
+import { getApiBase, isNativeApp, setApiBase } from '../api.js';
 import { icons } from '../icons.js';
 import { esc, store } from '../state.js';
 
@@ -29,6 +30,15 @@ export function renderOnboarding({ onComplete, onSelectDemoUser }) {
         </div>
 
         <button class="btn btn--primary" id="btn-onboard-next">Начать</button>
+
+        ${isNativeApp() && communities.length === 0 ? `
+          <form class="card" id="onboard-api-form" style="gap:10px;">
+            <div style="font-weight:700; font-size:14px;">Сервер JANYNDA не отвечает</div>
+            <div class="subtle-note">Укажите адрес запущенного сервера (например, http://localhost:3000 в Termux или IP компьютера в Wi-Fi).</div>
+            <input id="onboard-api-url" class="input" type="url" value="${esc(getApiBase())}" placeholder="http://localhost:3000" />
+            <button type="submit" class="btn btn--outline btn--sm">Подключиться</button>
+          </form>
+        ` : ''}
 
         ${store.users.length ? `
           <div style="text-align:center; margin-top:4px;">
@@ -84,7 +94,16 @@ export function renderOnboarding({ onComplete, onSelectDemoUser }) {
   `;
 }
 
-export function bindOnboardingEvents({ onComplete, onSelectDemoUser, onRefresh }) {
+export function bindOnboardingEvents({ onComplete, onSelectDemoUser, onRefresh, onSaveApiBase }) {
+  const apiForm = document.getElementById('onboard-api-form');
+  if (apiForm) {
+    apiForm.onsubmit = (e) => {
+      e.preventDefault();
+      setApiBase(document.getElementById('onboard-api-url').value);
+      if (onSaveApiBase) onSaveApiBase();
+    };
+  }
+
   const nextBtn = document.getElementById('btn-onboard-next');
   if (nextBtn) {
     nextBtn.onclick = () => {

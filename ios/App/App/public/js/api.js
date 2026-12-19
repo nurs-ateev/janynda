@@ -1,4 +1,5 @@
 const API_BASE_KEY = 'janynda_api_base';
+let resolvedAutoBase = null;
 
 export function isNativeApp() {
   return Boolean(window.Capacitor?.isNativePlatform?.());
@@ -7,15 +8,15 @@ export function isNativeApp() {
 export function getApiBase() {
   const saved = localStorage.getItem(API_BASE_KEY);
   if (saved) return saved.replace(/\/+$/, '');
+  if (resolvedAutoBase) return resolvedAutoBase;
   if (isNativeApp()) {
-    const platform = window.Capacitor?.getPlatform?.();
-    // Android emulator routes host localhost via 10.0.2.2; iOS simulator uses localhost.
-    return platform === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+    return 'http://localhost:3000';
   }
   return '';
 }
 
 export function setApiBase(url) {
+  resolvedAutoBase = null;
   const clean = (url || '').trim().replace(/\/+$/, '');
   if (clean) {
     localStorage.setItem(API_BASE_KEY, clean);
@@ -24,11 +25,36 @@ export function setApiBase(url) {
   }
 }
 
+async function fetchWithAutoFallback(path, options) {
+  const saved = localStorage.getItem(API_BASE_KEY);
+  if (saved || !isNativeApp()) {
+    return fetch(`${getApiBase()}${path}`, options);
+  }
+
+  const candidates = resolvedAutoBase
+    ? [resolvedAutoBase]
+    : window.Capacitor?.getPlatform?.() === 'android'
+      ? ['http://localhost:3000', 'http://10.0.2.2:3000']
+      : ['http://localhost:3000'];
+
+  let lastErr;
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}${path}`, options);
+      resolvedAutoBase = base;
+      return res;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Network error');
+}
+
 async function requestJson(path, options = {}) {
   const base = getApiBase();
   let res;
   try {
-    res = await fetch(`${base}${path}`, {
+    res = await fetchWithAutoFallback(path, {
       headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
       ...options,
     });
