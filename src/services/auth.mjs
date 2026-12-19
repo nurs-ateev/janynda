@@ -53,20 +53,21 @@ export function createSession(db, userId) {
   return token;
 }
 
-export function getUserFromRequest(db, req) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) return null;
-  const token = header.slice(7).trim();
+export function getUserByToken(db, token) {
   if (!token) return null;
-
   const row = db.prepare(`
     SELECT u.*
     FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token = ?
-  `).get(token);
-
+  `).get(token.trim());
   return row || null;
+}
+
+export function getUserFromRequest(db, req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return null;
+  return getUserByToken(db, header.slice(7));
 }
 
 export function registerAccount(db, payload) {

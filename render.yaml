@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: janynda-mvp
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: DB_PATH
+        value: /tmp/janynda.sqlite

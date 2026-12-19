@@ -1,13 +1,27 @@
 import { createId } from '../utils/http.mjs';
 import { formatApproxDistance, haversineMeters } from '../utils/geo.mjs';
+import { pushRealtimeEvent } from './realtime.mjs';
 
-/** Create an in-app & push-ready notification record for a user. */
+/** Create an in-app & instant SSE notification record for a user. */
 export function createNotification(db, { userId, type, title, body, entityId = null }) {
   const id = createId('notif');
+  const createdAt = new Date().toISOString();
   db.prepare(`
     INSERT INTO notifications (id, user_id, type, title, body, entity_id, is_read, created_at)
     VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-  `).run(id, userId, type, title, body, entityId, new Date().toISOString());
+  `).run(id, userId, type, title, body, entityId, createdAt);
+
+  pushRealtimeEvent(userId, 'notification', {
+    id,
+    user_id: userId,
+    type,
+    title,
+    body,
+    entity_id: entityId,
+    is_read: 0,
+    created_at: createdAt,
+  });
+
   return id;
 }
 

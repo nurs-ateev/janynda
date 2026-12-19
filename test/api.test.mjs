@@ -101,6 +101,17 @@ test('JANYNDA MVP enforces auth, geo privacy, nearby notifications, lending life
     });
     const faridaToken = regFarida.data.token;
 
+    // 2.5 Open SSE real-time stream for Timur before Aigul creates a request
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(`${ctx.baseUrl}/api/events?token=${encodeURIComponent(timurToken)}`, {
+      signal: sseAbort.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    const sseReader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    const firstChunk = await sseReader.read();
+    assert.match(decoder.decode(firstChunk.value), /event: connected/);
+
     // 3. Aigul publishes an item borrowing request -> notifies nearby Timur, NOT distant Farida
     const createdReq = await ctx.api('/api/requests', {
       method: 'POST',
@@ -116,6 +127,13 @@ test('JANYNDA MVP enforces auth, geo privacy, nearby notifications, lending life
     const req = createdReq.data.request;
     assert.equal(req.status, 'open');
     assert.ok(req.notifiedNeighbors >= 1);
+
+    // Verify Timur receives the notification immediately over SSE
+    const sseNotifChunk = await sseReader.read();
+    const ssePayload = decoder.decode(sseNotifChunk.value);
+    assert.match(ssePayload, /event: notification/);
+    assert.match(ssePayload, /Нужен утюг на вечер/);
+    sseAbort.abort();
 
     // Check raw lat/lng are NOT leaked in feed
     const timurFeed = await ctx.api('/api/requests?scope=feed', {}, timurToken);

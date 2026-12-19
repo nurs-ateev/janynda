@@ -3,6 +3,7 @@ import { AppError, readJsonBody, sendJson } from './utils/http.mjs';
 import { getCommunityCapabilities } from './services/entitlements.mjs';
 import { getCommunityMetrics, recordEvent } from './services/metrics.mjs';
 import {
+  getUserByToken,
   getUserFromRequest,
   loginAccount,
   logoutAccount,
@@ -11,6 +12,7 @@ import {
   updateMemberLocationAndProfile,
 } from './services/auth.mjs';
 import { listNotifications, markNotificationsRead } from './services/notifications.mjs';
+import { registerSseClient } from './services/realtime.mjs';
 import {
   createRequest,
   getChatThread,
@@ -108,6 +110,25 @@ export async function handleApiRequest(req, res, db) {
       const body = await readJsonBody(req);
       const updated = updateMemberLocationAndProfile(db, user.id, body);
       sendJson(res, 200, { user: updated });
+      return true;
+    }
+
+    // --- Real-time SSE Stream ---
+    if (method === 'GET' && pathname === '/api/events') {
+      const tokenParam = url.searchParams.get('token') || '';
+      const user = getUserFromRequest(db, req) || getUserByToken(db, tokenParam);
+      if (!user) {
+        sendJson(res, 401, { error: 'Требуется вход в аккаунт' });
+        return true;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.write('event: connected\ndata: {"ok":true}\n\n');
+      registerSseClient(user.id, res);
       return true;
     }
 

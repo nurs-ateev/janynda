@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, getApiBase } from './api.js';
 import { icons } from './icons.js';
 import { mountMapPicker } from './mapPicker.js';
 import {
@@ -16,6 +16,7 @@ import { bindProfileEvents, renderProfile } from './views/profile.js';
 
 const root = document.getElementById('app');
 let notifPollTimer = null;
+let sseSource = null;
 let locDraft = null;
 let locMapHandle = null;
 
@@ -60,13 +61,51 @@ async function fetchNotificationsAndAlert() {
 
 function startNotificationPolling() {
   if (notifPollTimer) clearInterval(notifPollTimer);
-  notifPollTimer = setInterval(fetchNotificationsAndAlert, 12_000);
+  notifPollTimer = setInterval(fetchNotificationsAndAlert, 25_000);
+  startRealtimeStream();
 }
 
 function stopNotificationPolling() {
   if (notifPollTimer) {
     clearInterval(notifPollTimer);
     notifPollTimer = null;
+  }
+  stopRealtimeStream();
+}
+
+function startRealtimeStream() {
+  const token = getAuthToken();
+  if (!token || typeof EventSource === 'undefined') return;
+  if (sseSource && sseSource.readyState !== EventSource.CLOSED) return;
+
+  stopRealtimeStream();
+  try {
+    sseSource = new EventSource(`${getApiBase()}/api/events?token=${encodeURIComponent(token)}`);
+    sseSource.addEventListener('notification', async (ev) => {
+      try {
+        const n = JSON.parse(ev.data);
+        if (!store.seenNotifIds.has(n.id)) {
+          store.seenNotifIds.add(n.id);
+          store.notifications = [n, ...store.notifications.filter((x) => x.id !== n.id)];
+          store.unreadNotifCount += 1;
+          await showSystemNotification({ id: n.id, title: n.title, body: n.body });
+          showToast(`${n.title}: ${n.body}`);
+        }
+        await refreshData();
+        render();
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+  } catch {
+    // Fallback to periodic polling
+  }
+}
+
+function stopRealtimeStream() {
+  if (sseSource) {
+    sseSource.close();
+    sseSource = null;
   }
 }
 
@@ -765,6 +804,22 @@ function bindGratitudeModalEvents() {
 
 // Render UI immediately on first paint, then hydrate from API asynchronously.
 render();
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && store.user) {
+    startRealtimeStream();
+    fetchNotificationsAndAlert();
+  }
+});
+
+if (window.Capacitor?.Plugins?.App?.addListener) {
+  window.Capacitor.Plugins.App.addListener('appStateChange', ({ isActive }) => {
+    if (isActive && store.user) {
+      startRealtimeStream();
+      fetchNotificationsAndAlert();
+    }
+  });
+}
 
 refreshData()
   .then(() => {

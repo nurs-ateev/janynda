@@ -51,7 +51,9 @@ function serveStatic(req, res) {
 }
 
 /** Create an HTTP server instance wired to the SQLite database (reusable in tests). */
-export function createAppServer({ dbPath = path.join(ROOT_DIR, 'data', 'janynda.sqlite') } = {}) {
+export function createAppServer({
+  dbPath = process.env.DB_PATH || path.join(ROOT_DIR, 'data', 'janynda.sqlite'),
+} = {}) {
   const db = openDatabase(dbPath);
   const server = http.createServer(async (req, res) => {
     const handled = await handleApiRequest(req, res, db);

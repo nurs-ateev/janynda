@@ -1,11 +1,32 @@
 /** Bridge for Capacitor native Geolocation & LocalNotifications with web fallbacks. */
 
+const CHANNEL_ID = 'janynda-nearby';
+let channelReady = false;
+
 function getGeoPlugin() {
   return window.Capacitor?.Plugins?.Geolocation || null;
 }
 
 function getNotifPlugin() {
   return window.Capacitor?.Plugins?.LocalNotifications || null;
+}
+
+async function ensureAndroidChannel(notifPlugin) {
+  if (channelReady || !notifPlugin?.createChannel) return channelReady;
+  try {
+    await notifPlugin.createChannel({
+      id: CHANNEL_ID,
+      name: 'Просьбы и чаты соседей',
+      description: 'Мгновенные уведомления от соседей рядом',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
+    channelReady = true;
+  } catch {
+    channelReady = false;
+  }
+  return channelReady;
 }
 
 /** Request location permission and return { lat, lng }. */
@@ -46,11 +67,12 @@ export async function requestCurrentLocation() {
   });
 }
 
-/** Request OS notification permission (Android 13+ / Web Notification API). */
+/** Request OS notification permission (Android 13+ / Web Notification API) and setup channel. */
 export async function requestNotificationPermission() {
   const notifPlugin = getNotifPlugin();
   if (notifPlugin) {
     try {
+      await ensureAndroidChannel(notifPlugin);
       const res = await notifPlugin.requestPermissions();
       return res?.display === 'granted';
     } catch {
@@ -68,26 +90,31 @@ export async function requestNotificationPermission() {
   return 'Notification' in window && Notification.permission === 'granted';
 }
 
-/** Show a real OS notification when a new neighbor request or message arrives. */
+/** Show an immediate OS notification without AlarmManager scheduling delay. */
 export async function showSystemNotification({ id, title, body }) {
   const notifPlugin = getNotifPlugin();
   if (notifPlugin) {
     try {
-      const perms = await notifPlugin.checkPermissions();
+      let perms = await notifPlugin.checkPermissions();
+      if (perms?.display !== 'granted') {
+        perms = await notifPlugin.requestPermissions();
+      }
       if (perms?.display !== 'granted') return;
-      const numericId = Math.abs(
+
+      const hasChannel = await ensureAndroidChannel(notifPlugin);
+      const numericId = (Math.abs(
         String(id || Date.now())
           .split('')
           .reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 7)
-      ) % 2_000_000_000;
+      ) % 2_000_000_000) || 1;
 
       await notifPlugin.schedule({
         notifications: [
           {
-            id: numericId || 1,
+            id: numericId,
             title,
             body,
-            schedule: { at: new Date(Date.now() + 250) },
+            ...(hasChannel ? { channelId: CHANNEL_ID } : {}),
           },
         ],
       });
