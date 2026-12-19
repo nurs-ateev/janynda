@@ -1,0 +1,26 @@
+{
+  "name": "janynda-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JANYNDA — Free Mutual Help First neighborly assistance MVP",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "cap:sync": "node ./node_modules/@capacitor/cli/bin/capacitor sync",
+    "cap:android": "node ./node_modules/@capacitor/cli/bin/capacitor sync android",
+    "cap:ios": "node ./node_modules/@capacitor/cli/bin/capacitor sync ios"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/status-bar": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/ios": "^9.2.0"
+  }
+}

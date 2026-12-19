@@ -1,0 +1,14 @@
+node_modules/
+data/*.sqlite*
+.DS_Store
+
+# Android build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# iOS build outputs
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/

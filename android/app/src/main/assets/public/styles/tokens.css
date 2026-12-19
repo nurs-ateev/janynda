@@ -1,0 +1,33 @@
+:root {
+  /* Warm Neighborly Minimalism Palette */
+  --bg-app: #FAF8F5;
+  --bg-surface: #FFFFFF;
+  --bg-muted: #F2EFE9;
+  --bg-sage-soft: #E6F2EC;
+  --bg-amber-soft: #F5E6CC;
+  --bg-blue-soft: #E8F1FA;
+
+  --border-warm: #EDEAE4;
+  --border-strong: #DCD7CE;
+
+  --text-primary: #1F2421;
+  --text-secondary: #6B726E;
+  --text-amber: #9A5B13;
+  --text-sage: #2E7D5B;
+  --text-blue: #2B6CB0;
+  --text-danger: #B84A39;
+
+  --accent-primary: #2E7D5B;
+  --accent-primary-hover: #246549;
+  --accent-on-primary: #FFFFFF;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 2px 10px rgba(31, 36, 33, 0.04);
+  --shadow-float: 0 8px 22px rgba(46, 125, 91, 0.25);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+}

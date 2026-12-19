@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">JANYNDA</string>
+    <string name="title_activity_main">JANYNDA</string>
+    <string name="package_name">app.janynda.mobile</string>
+    <string name="custom_url_scheme">app.janynda.mobile</string>
+</resources>

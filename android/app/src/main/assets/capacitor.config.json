@@ -1,0 +1,17 @@
+{
+	"appId": "app.janynda.mobile",
+	"appName": "JANYNDA",
+	"webDir": "public",
+	"bundledWebRuntime": false,
+	"server": {
+		"androidScheme": "http",
+		"cleartext": true
+	},
+	"plugins": {
+		"StatusBar": {
+			"style": "LIGHT",
+			"backgroundColor": "#FAF8F5",
+			"overlaysWebView": false
+		}
+	}
+}
