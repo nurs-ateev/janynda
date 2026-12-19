@@ -43,6 +43,8 @@ export function saveAuthToken(token) {
 export const store = {
   user: null,
   communities: [],
+  serverConnected: true,
+  serverError: '',
   authMode: 'login', // 'login' | 'register'
   tab: 'feed', // 'feed' | 'chats' | 'mystuff' | 'profile'
   myStuffTab: 'my_requests',

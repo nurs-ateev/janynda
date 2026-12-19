@@ -71,8 +71,16 @@ function stopNotificationPolling() {
 }
 
 async function refreshData() {
-  const { communities } = await api.getCommunities();
-  store.communities = communities;
+  try {
+    const { communities } = await api.getCommunities();
+    store.communities = communities;
+    store.serverConnected = true;
+    store.serverError = '';
+  } catch (err) {
+    store.serverConnected = false;
+    store.serverError = err.message;
+    throw err;
+  }
 
   const token = getAuthToken();
   if (!token) {
@@ -755,12 +763,19 @@ function bindGratitudeModalEvents() {
   };
 }
 
+// Render UI immediately on first paint, then hydrate from API asynchronously.
+render();
+
 refreshData()
   .then(() => {
     if (store.user) {
       requestNotificationPermission();
       startNotificationPolling();
     }
+    render();
   })
-  .catch((err) => showToast(err.message))
-  .finally(render);
+  .catch((err) => {
+    store.serverConnected = false;
+    store.serverError = err.message;
+    render();
+  });

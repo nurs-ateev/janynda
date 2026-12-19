@@ -21,7 +21,7 @@ let regMapHandle = null;
 export function renderOnboarding() {
   const mode = store.authMode;
   const communities = store.communities;
-  const isOfflineNative = isNativeApp() && communities.length === 0;
+  const showServerBox = !store.serverConnected || (isNativeApp() && communities.length === 0);
 
   return `
     <div class="screen-body" style="padding-top:24px; padding-bottom:36px; gap:18px;">
@@ -33,12 +33,12 @@ export function renderOnboarding() {
         <h1 style="margin:0; font-size:23px; line-height:1.25;">Бесплатная помощь соседей рядом</h1>
       </div>
 
-      ${isOfflineNative ? `
-        <form class="card" id="onboard-api-form" style="gap:10px;">
-          <div style="font-weight:700; font-size:14px;">Сервер JANYNDA не отвечает</div>
-          <div class="subtle-note">Укажите адрес запущенного сервера (например, http://localhost:3000 в Termux или IP компьютера в Wi-Fi).</div>
-          <input id="onboard-api-url" class="input" type="url" value="${esc(getApiBase())}" placeholder="http://localhost:3000" />
-          <button type="submit" class="btn btn--outline btn--sm">Подключиться</button>
+      ${showServerBox ? `
+        <form class="card" id="onboard-api-form" style="gap:10px; border-color:var(--text-amber); background:#FFF9EE;">
+          <div style="font-weight:700; font-size:14px; color:var(--text-amber);">Нет связи с сервером JANYNDA</div>
+          <div class="subtle-note">${esc(store.serverError || 'Убедитесь, что сервер запущен в Termux (npm start), или укажите адрес сервера ниже:')}</div>
+          <input id="onboard-api-url" class="input" type="url" value="${esc(getApiBase() || 'http://localhost:3000')}" placeholder="http://localhost:3000" />
+          <button type="submit" class="btn btn--outline btn--sm">Проверить подключение</button>
         </form>
       ` : ''}
 

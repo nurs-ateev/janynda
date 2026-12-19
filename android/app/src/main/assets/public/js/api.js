@@ -27,10 +27,20 @@ export function setApiBase(url) {
   }
 }
 
+async function fetchWithTimeout(url, options, timeoutMs = 2500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchWithAutoFallback(path, options) {
   const saved = localStorage.getItem(API_BASE_KEY);
   if (saved || !isNativeApp()) {
-    return fetch(`${getApiBase()}${path}`, options);
+    return fetchWithTimeout(`${getApiBase()}${path}`, options, 4000);
   }
 
   const candidates = resolvedAutoBase
@@ -42,7 +52,7 @@ async function fetchWithAutoFallback(path, options) {
   let lastErr;
   for (const base of candidates) {
     try {
-      const res = await fetch(`${base}${path}`, options);
+      const res = await fetchWithTimeout(`${base}${path}`, options, 2200);
       resolvedAutoBase = base;
       return res;
     } catch (err) {
